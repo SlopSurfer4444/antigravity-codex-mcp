@@ -123,3 +123,22 @@ export function limitLogText(text: string, limit: number, file: string, truncate
     }
     return text.slice(0, end) + marker;
 }
+
+export const MAX_AGY_RESULT_BYTES = 3 * 1024 * 1024;
+export const MCP_MAX_TRANSPORT_BYTES = 9_500_000;
+
+export function jobResult<T extends Record<string, unknown>>(payload: T) {
+    const { result, structuredOutput, ...metadata } = payload;
+    return {
+        content: [{ type: 'text' as const, text: JSON.stringify(payload), _meta: metadata }],
+        structuredContent: payload,
+    };
+}
+
+export function rpcEnvelopeBytes(result: unknown, id: number | string) {
+    return Buffer.byteLength(JSON.stringify({ jsonrpc: '2.0', id, result })) + 1;
+}
+
+export function mcpEnvelopeBytes(payload: Record<string, unknown>, id: number | string = Number.MAX_SAFE_INTEGER) {
+    return rpcEnvelopeBytes(jobResult(payload), id);
+}

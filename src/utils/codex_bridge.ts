@@ -137,6 +137,8 @@ export function getCodexHomeDir() {
 }
 
 export function resolveCodexExecutable(): CodexTarget | undefined {
+    const override = process.env.CODEX_CLI_PATH;
+    if (override !== undefined) return isExecutable(override) ? { command: override, directExe: true } : undefined;
     if (process.platform === 'win32') {
         const winApps = 'C:\\Program Files\\WindowsApps';
         try {
@@ -183,10 +185,13 @@ export function resolveCodexExecutable(): CodexTarget | undefined {
             nextAppxLookup = Date.now() + APPX_RETRY_INTERVAL_MS;
         }
     }
-    return resolveCodexOnPath(process.env.PATH);
+    const target = resolveCodexOnPath(process.env.PATH);
+    if (target || process.platform !== 'darwin') return target;
+    const command = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
+    if (isExecutable(command)) return { command, directExe: true };
 }
 
-function isAbsoluteWindowsPath(directory: string) {
+export function isAbsoluteWindowsPath(directory: string) {
     return /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/])/i.test(directory);
 }
 
@@ -210,9 +215,14 @@ export function resolveCodexOnPath(searchPath?: string): CodexTarget | undefined
     }
 }
 
-function isExecutable(file: string, windows: boolean) {
+export function isWindowsShim(file: string) {
+    return /\.(cmd|bat|ps1)$/i.test(file);
+}
+
+export function isExecutable(file: string, windows = process.platform === 'win32') {
+    if (!path.isAbsolute(file) || (windows && !isAbsoluteWindowsPath(file)) || isWindowsShim(file)) return false;
     try {
-        if (!fs.statSync(file).isFile()) return false;
+        if (!fs.statSync(file).isFile() || isWindowsShim(fs.realpathSync.native(file))) return false;
         if (!windows) fs.accessSync(file, fs.constants.X_OK);
         return true;
     }

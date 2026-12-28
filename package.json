@@ -15,7 +15,7 @@
     "prepare": "npm run build",
     "typecheck": "tsc --noEmit",
     "start": "node dist/index.js",
-    "test": "node --test test/service-tier.test.mjs test/async-jobs.test.mjs"
+    "test": "node --test test/service-tier.test.mjs test/async-jobs.test.mjs test/agy-bridge.test.mjs"
   },
   "engines": {
     "node": ">=20.1.0"

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -23,8 +23,21 @@ export function setupJobs(cleanup) {
     // intercepts the runner's spawn and invokes the Node fixture instead.
     const launcher = path.join(root, process.platform === 'win32' ? 'codex.exe' : 'codex');
     writeFileSync(launcher, '', { mode: 0o755 });
+    const agy = path.join(root, process.platform === 'win32' ? 'agy.exe' : 'agy');
+    writeFileSync(agy, process.platform === 'win32' ? '' : '#!/bin/sh\nexec "$FAKE_NODE" "$FAKE_AGY" "$@"\n', { mode: 0o755 });
     const preload = fileURLToPath(new URL('./fake-codex-preload.cjs', import.meta.url)).replaceAll('\\', '/');
     const overrides = {
+        BRIDGE_DEPTH: undefined,
+        BRIDGE_MAX_DEPTH: undefined,
+        CODEX_CLI_PATH: undefined,
+        AGY_CLI_PATH: undefined,
+        AGY_DEFAULT_MODEL: undefined,
+        AGY_DEFAULT_REVIEW_MODEL: undefined,
+        FAKE_NODE: process.execPath,
+        FAKE_AGY: fileURLToPath(new URL('./fake-agy.mjs', import.meta.url)),
+        FAKE_AGY_MODE: undefined,
+        FAKE_AGY_TREE: undefined,
+        FAKE_AGY_GATE: undefined,
         CODEX_HOME: root,
         CODEX_DEFAULT_MODEL: 'sol',
         CODEX_DEFAULT_SERVICE_TIER: undefined,
@@ -49,7 +62,7 @@ export function setupJobs(cleanup) {
     cleanup(() => {
         const jobsDir = getJobsDir();
         try {
-            for (const jobId of listJobIds(jobsDir)) {
+            for (const jobId of [...listJobIds(jobsDir), ...listJobIds(path.join(jobsDir, 'agy'))]) {
                 if (getJob(jobId, jobsDir).status === 'running') cancelJob(jobId, jobsDir);
             }
         }
@@ -75,7 +88,9 @@ export function listJobIds(root = getJobsDir()) {
 }
 
 export function readSpec(jobId) {
-    return JSON.parse(readFileSync(path.join(getJobsDir(), jobId, 'spec.json'), 'utf8'));
+    const root = getJobsDir();
+    const directory = existsSync(path.join(root, jobId)) ? root : path.join(root, 'agy');
+    return JSON.parse(readFileSync(path.join(directory, jobId, 'spec.json'), 'utf8'));
 }
 
 export async function eventually(check, timeout = 8_000) {

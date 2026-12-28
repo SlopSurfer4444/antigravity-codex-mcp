@@ -18,10 +18,16 @@ async function main() {
     const root = values['jobs-dir'] === undefined ? getJobsDir() : path.resolve(values['jobs-dir']);
     const deadline = performance.now() + timeout * 1_000;
     for (;;) {
-        const { status, model, serviceTier, durationMs, sessionId, codexSessionId, result, error } = getJob(jobId, root);
-        const summary = { status, jobId, model, serviceTier, durationMs, sessionId, codexSessionId };
+        const {
+            status, model, serviceTier, durationMs, sessionId, codexSessionId,
+            backend, agyConversationId, result, structuredOutput, error,
+        } = getJob(jobId, root);
+        const summary = {
+            status, jobId, model, serviceTier, durationMs, sessionId, codexSessionId,
+            ...(backend === 'agy' && { backend, agyConversationId }),
+        };
         if (status !== 'running') {
-            console.log(JSON.stringify({ ...summary, ...(status === 'done' ? { result } : { error }) }));
+            console.log(JSON.stringify({ ...summary, ...(status === 'done' ? { result, structuredOutput } : { error }) }));
             return status === 'done' ? 0 : 1;
         }
         const remaining = deadline - performance.now();

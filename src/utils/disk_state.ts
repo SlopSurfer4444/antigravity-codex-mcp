@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, type ExecFileSyncOptionsWithStringEncoding } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -40,7 +40,46 @@ export function isPidAlive(pid: number | null): pid is number {
     return true;
 }
 
-export function readProcessStartTime(pid: number | null): string | null | undefined {
+function readPosixField(pid: number, field: 'pgid' | 'lstart', utc = false) {
+    const options: ExecFileSyncOptionsWithStringEncoding = {
+        env: { LC_ALL: 'C', TZ: utc ? 'UTC' : process.env.TZ }, encoding: 'utf8',
+        timeout: 1_000, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, shell: false,
+    };
+    try {
+        return execFileSync('/bin/ps', ['-o', field + '=', '-p', String(pid)], options).trim();
+    }
+    catch (error) {
+        // Some macOS sandboxes cannot launch setuid ps. Query this PID only,
+        // using the timestamp format of BSD ps -o lstart.
+        if (process.platform !== 'darwin' || errorCode(error) !== 'EPERM') throw error;
+        const query = field === 'pgid' ? 'import os; print(os.getpgid(pid))' : `
+import ctypes, time
+# PROC_PIDTBSDINFO: proc_bsdinfo ends with uint64 start seconds and microseconds.
+info = (ctypes.c_uint64 * 17)()
+size = ctypes.sizeof(info)
+if ctypes.CDLL(None).proc_pidinfo(pid, 3, ctypes.c_uint64(0), info, size) == size and info[-2]:
+    print(${utc ? 'time.asctime(time.gmtime(info[-2]))' : 'time.ctime(info[-2])'})`;
+        return execFileSync('/usr/bin/python3', ['-IBS', '-c', `pid = ${pid}\n${query}`], options).trim();
+    }
+}
+
+function linuxProcessFields(pid: number) {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+    return stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+}
+
+export function readProcessGroupId(pid: number) {
+    if (!Number.isSafeInteger(pid) || pid <= 0) return;
+    try {
+        const group = Number(process.platform === 'linux' ? linuxProcessFields(pid)[2] : readPosixField(pid, 'pgid'));
+        if (Number.isSafeInteger(group) && group > 0) return group;
+    }
+    catch {
+        return undefined;
+    }
+}
+
+export function readProcessStartTime(pid: number | null, utc = false): string | null | undefined {
     if (!isPidAlive(pid)) return null;
     try {
         if (process.platform === 'win32') {
@@ -50,14 +89,10 @@ export function readProcessStartTime(pid: number | null): string | null | undefi
             }).trim();
             return /^\d+$/.test(started) ? started : isPidAlive(pid) ? undefined : null;
         }
-        if (process.platform === 'linux') {
-            const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
-            return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
-        }
-        const started = execFileSync('/bin/ps', ['-o', 'lstart=', '-p', String(pid)], {
-            env: { ...process.env, LC_ALL: 'C' }, encoding: 'utf8', timeout: 1_000, stdio: ['ignore', 'pipe', 'ignore'],
-        }).trim();
-        return started || undefined;
+        if (process.platform === 'linux') return linuxProcessFields(pid)[19];
+        const started = readPosixField(pid, 'lstart', utc);
+        if (!started) return isPidAlive(pid) ? undefined : null;
+        return utc ? 'utc:' + started : started;
     }
     catch {
         return isPidAlive(pid) ? undefined : null;
@@ -69,16 +104,53 @@ export function getCurrentProcessStartTime() {
     return currentStartTime;
 }
 
-export function isProcessAlive(pid: number | null, expectedStartTime?: string | null, spawnWindow?: SpawnWindow) {
-    const legacyWindow = process.platform === 'win32' ? spawnWindow : undefined;
-    if (expectedStartTime == null && !legacyWindow) return isPidAlive(pid);
+export function readProcessStartTimeUtc(pid: number | null) {
+    return process.platform === 'darwin' ? readProcessStartTime(pid, true) : undefined;
+}
+
+type ProcessIdentity = 'dead' | 'match' | 'mismatch' | 'unverifiable';
+
+function compareStart(actual: string | null | undefined, expected: string): ProcessIdentity {
+    if (actual === null) return 'dead';
+    if (actual === undefined) return 'unverifiable';
+    return actual === expected ? 'match' : 'mismatch';
+}
+
+// v1 stores BSD lstart without a timezone. Only a whole quarter-hour offset
+// within the range of civil timezones can explain a different local reading.
+const legacyStart = /^(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ \d]\d \d\d:\d\d:\d\d \d{4}$/;
+
+export function checkProcessIdentity(pid: number | null, expectedStartTime?: string | null,
+    expectedStartUtc?: string | null, spawnWindow?: SpawnWindow): ProcessIdentity {
+    if (!isPidAlive(pid)) return 'dead';
+    if (process.platform === 'darwin') {
+        if (expectedStartUtc?.startsWith('utc:')) return compareStart(readProcessStartTimeUtc(pid), expectedStartUtc);
+        const local = readProcessStartTime(pid);
+        const utc = readProcessStartTimeUtc(pid);
+        if (local === null || utc === null) return 'dead';
+        if (!expectedStartTime) return 'unverifiable';
+        if (local === expectedStartTime || utc === expectedStartTime) return 'match';
+        if (local === undefined || utc === undefined) return 'unverifiable';
+        if (legacyStart.test(expectedStartTime)) {
+            const offset = (Date.parse(expectedStartTime + ' UTC') - Date.parse(utc.slice(4) + ' UTC')) / 1000;
+            if (Math.abs(offset) <= 50_400 && offset % 900 === 0) return 'unverifiable';
+        }
+        return 'mismatch';
+    }
+    if (expectedStartTime) return compareStart(readProcessStartTime(pid), String(expectedStartTime));
+    if (process.platform !== 'win32' || !spawnWindow) return 'unverifiable';
     const actual = readProcessStartTime(pid);
-    if (actual === null) return false;
-    if (actual === undefined) return true;
-    if (expectedStartTime != null) return actual === String(expectedStartTime);
-    if (!legacyWindow) return true;
+    if (actual === null) return 'dead';
+    if (actual === undefined) return 'unverifiable';
     const startedAt = Number((BigInt(actual) - windowsEpochTicks) / 10_000n);
-    return startedAt >= legacyWindow[0] - legacySpawnToleranceMs && startedAt <= legacyWindow[1] + legacySpawnToleranceMs;
+    return startedAt >= spawnWindow[0] - legacySpawnToleranceMs && startedAt <= spawnWindow[1] + legacySpawnToleranceMs
+        ? 'match' : 'mismatch';
+}
+
+export function isProcessAlive(pid: number | null, expectedStartTime?: string | null, spawnWindow?: SpawnWindow,
+    expectedStartUtc?: string | null) {
+    const identity = checkProcessIdentity(pid, expectedStartTime, expectedStartUtc, spawnWindow);
+    return identity === 'match' || identity === 'unverifiable';
 }
 
 // Internal records are written by this package. The caller supplies the disk format.
@@ -111,6 +183,56 @@ export function writeJson(file: string, value: object) {
     finally {
         fs.rmSync(temporary, { force: true });
     }
+}
+
+export function existingRealpath(target: string) {
+    try {
+        return fs.realpathSync.native(target);
+    }
+    catch (error) {
+        if (!['ENOENT', 'ENOTDIR'].includes(errorCode(error))) throw error;
+    }
+}
+
+// Storage may not exist yet. Resolve aliases without creating directories during validation.
+export function canonicalPath(target: string) {
+    const absolute = path.resolve(target);
+    let ancestor = absolute;
+    for (;;) {
+        const real = existingRealpath(ancestor);
+        if (real) return path.join(real, path.relative(ancestor, absolute));
+        const parent = path.dirname(ancestor);
+        if (parent === ancestor) throw new Error('Cannot resolve storage path: ' + absolute);
+        ancestor = parent;
+    }
+}
+
+export function samePhysicalDirectory(a: string, b: string) {
+    const left = existingRealpath(a);
+    const right = existingRealpath(b);
+    if (!left || !right) return canonicalPath(a) === canonicalPath(b);
+    const first = fs.statSync(left, { bigint: true });
+    const second = fs.statSync(right, { bigint: true });
+    return first.dev === second.dev && first.ino === second.ino;
+}
+
+export function withDiskLocks<T>(roots: string[], operation: () => T): T {
+    const paths = new Map<string, string>();
+    for (const root of roots) {
+        fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+        const real = fs.realpathSync.native(root);
+        let key = real;
+        if (process.platform === 'win32') {
+            // Case-sensitive NTFS can have distinct directories with the same folded path.
+            const { dev, ino } = fs.statSync(real, { bigint: true });
+            key = real.toLowerCase() + '\0' + dev + ':' + ino;
+        }
+        paths.set(key, real);
+    }
+    const ordered = [...paths.keys()].sort().map((key) => paths.get(key)!);
+    const acquire = (i: number): T => i === ordered.length ? operation()
+        : withDiskLock(ordered[i], () => acquire(i + 1));
+    return acquire(0);
 }
 
 export function withDiskLock<T>(root: string, operation: () => T): T {

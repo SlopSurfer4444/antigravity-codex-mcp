@@ -35,7 +35,55 @@ const backgroundJobOutput: ToolDefinition['outputSchema'] = {
 };
 const jobIdProperty = { type: 'string', description: 'Job ID returned by a background tool.' };
 
+const agyEffort = { type: 'string', enum: ['low', 'medium', 'high', 'xhigh', 'max'] };
+const agyProperties = {
+    model: { type: 'string', description: 'Antigravity alias (e.g. neon-xhigh, carbon, flash) or exact slug. See listModels.' },
+    effort: agyEffort,
+    reasoningEffort: { ...agyEffort, description: 'Alias for effort.' },
+    reasoning_effort: { ...agyEffort, description: 'Alias for effort.' },
+    timeoutSeconds: { type: 'integer', minimum: 1, maximum: 7200 },
+    workingDirectory: { type: 'string', description: 'Workspace directory. Use the same directory to resume.' },
+};
+
 export const toolDefinitions: ToolDefinition[] = [
+    {
+        name: TOOLS.AGY,
+        description: 'Run Antigravity CLI in a sandbox. Defaults to read-only plan mode. ' + backgroundJobHelp,
+        inputSchema: {
+            type: 'object',
+            properties: {
+                ...agyProperties,
+                prompt: { type: 'string', minLength: 1 },
+                sessionId: { type: 'string', pattern: '^[a-zA-Z0-9_-]{1,256}$' },
+                resetSession: { type: 'boolean', description: 'Start a fresh conversation and replace this session on success.' },
+                mode: { type: 'string', enum: ['plan', 'default', 'accept-edits', 'auto'], default: 'plan' },
+                agent: { type: 'string', pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$' },
+                jsonSchema: { type: ['string', 'object'], description: 'string, number, integer, boolean or a JSON Schema object (up to 256 KiB).' },
+            },
+            required: ['prompt'],
+        },
+        outputSchema: backgroundJobOutput,
+        annotations: { title: 'Execute Antigravity CLI', readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    },
+    {
+        name: TOOLS.AGY_REVIEW,
+        description: 'Read-only Antigravity review of a proposal or Git changes. Defaults to uncommitted changes and Neon XHigh. ' + backgroundJobHelp,
+        inputSchema: {
+            type: 'object',
+            properties: {
+                ...agyProperties,
+                proposal: { type: 'string', description: 'Plan, design or diff to review.' },
+                prompt: { type: 'string', description: 'Custom instructions or review target.' },
+                focus: { type: 'string' }, title: { type: 'string' },
+                uncommitted: { type: 'boolean', description: 'Include working tree status and diff.' },
+                base: { type: 'string', description: 'Compare HEAD with this base ref.' },
+                commit: { type: 'string', description: 'Review changes in a single commit.' },
+            },
+            required: [],
+        },
+        outputSchema: backgroundJobOutput,
+        annotations: { title: 'Antigravity Review', readOnlyHint: true, destructiveHint: false, openWorldHint: true },
+    },
     {
         name: TOOLS.CODEX,
         description: 'Start Codex CLI for coding, architecture, or read-only consultation with optional sessionId resume. ' + backgroundJobHelp,
@@ -194,7 +242,7 @@ export const toolDefinitions: ToolDefinition[] = [
     },
     {
         name: TOOLS.LIST_MODELS,
-        description: `List Codex models, supported reasoning efforts and service tiers, and resolved model aliases from ~/.codex/models_cache.json. Shows ${DEFAULT_SERVICE_TIER_ENV}.`,
+        description: `List Antigravity models and aliases from agy models plus Codex models, supported reasoning efforts and service tiers, and resolved model aliases from ~/.codex/models_cache.json. Shows ${DEFAULT_SERVICE_TIER_ENV}.`,
         inputSchema: {
             type: 'object',
             properties: {
@@ -206,7 +254,7 @@ export const toolDefinitions: ToolDefinition[] = [
             required: [],
         },
         annotations: {
-            title: 'List Codex Models',
+            title: 'List Models',
             readOnlyHint: true,
             destructiveHint: false,
             idempotentHint: true,
@@ -252,7 +300,7 @@ export const toolDefinitions: ToolDefinition[] = [
     },
     {
         name: TOOLS.LIST_SESSIONS,
-        description: 'List active saved conversation sessions, including their Codex thread IDs and service tiers.',
+        description: 'List active saved conversation sessions, including Antigravity conversations, Codex thread IDs and service tiers.',
         inputSchema: {
             type: 'object',
             properties: {},

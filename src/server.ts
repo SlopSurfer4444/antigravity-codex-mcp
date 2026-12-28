@@ -3,6 +3,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema, } from '@modelcontextprotocol/sdk/types.js';
 import chalk from 'chalk';
 import type { ServerConfig, ToolName } from './types.js';
+import { MCP_MAX_TRANSPORT_BYTES, rpcEnvelopeBytes } from './utils/job_output.js';
 import { handleError } from './errors.js';
 import { toolDefinitions } from './tools/definitions.js';
 import { toolHandlers } from './tools/handlers.js';
@@ -25,26 +26,23 @@ export class CodexMcpServer {
             return { tools: toolDefinitions };
         });
         // Call tool handler
-        this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
+        this.server.setRequestHandler(CallToolRequestSchema, async (request, { requestId }) => {
             const { name, arguments: args } = request.params;
+            let result;
             try {
                 if (!this.isValidToolName(name)) {
                     throw new Error(`Unknown tool: ${name}`);
                 }
                 const handler = toolHandlers[name];
-                return await handler.execute(args);
+                result = await handler.execute(args, requestId);
             }
             catch (error) {
-                return {
-                    content: [
-                        {
-                            type: 'text',
-                            text: handleError(error, `tool "${name}"`),
-                        },
-                    ],
-                    isError: true,
-                };
+                result = { content: [{ type: 'text' as const, text: handleError(error, `tool "${name}"`) }], isError: true };
             }
+            if (rpcEnvelopeBytes(result, requestId) >= MCP_MAX_TRANSPORT_BYTES) {
+                return { content: [{ type: 'text', text: 'Response exceeds the MCP transport limit.' }], isError: true };
+            }
+            return result;
         });
     }
     private isValidToolName(name: string): name is ToolName {

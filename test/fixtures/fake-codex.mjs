@@ -29,7 +29,7 @@ for (let checks = 0; process.env.FAKE_CODEX_GATE && !existsSync(process.env.FAKE
 
 const callback = process.env.CODEX_MCP_CALLBACK_URI;
 const answer = JSON.stringify({
-    prompt, argv, cwd: process.cwd(), observedCallback: callback,
+    prompt, argv, cwd: process.cwd(), depth: process.env.BRIDGE_DEPTH, observedCallback: callback,
     callbackHash: callback === undefined ? undefined : createHash('sha256').update(callback).digest('hex'),
 });
 
