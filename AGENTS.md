@@ -1,5 +1,9 @@
 # antigravity-codex-mcp
 
+## Git push
+
+Евгений подключил проект к Cortex и разрешил автоматический push только в `github.com/SlopSurfer4444/antigravity-codex-mcp`. Проверяй staged diff, владельца, адрес, ветку и исходящие коммиты. После проверки этапа коммить и пушь только свои изменения в рабочую ветку, затем сверяй результат на GitHub. Без `force push`. Релизы и иные назначения требуют отдельного разрешения.
+
 <!-- cortex:skills:start catalog=da8ddc6e updated=2026-12-30 -->
 ## Профильные скиллы (`~/.agents/skills/`)
 
